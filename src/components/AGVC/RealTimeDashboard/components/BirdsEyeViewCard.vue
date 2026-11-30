@@ -116,17 +116,12 @@ const isFromAgv = (task: any) =>
 // 已取貨：UnloadTime（AGVS 的取料時間）有值且不是 1970 年以前的預設時間
 const hasPickedUp = (task: any) => formatTaskTime(task.UnloadTime) !== UNKNOWN_TIME_TEXT
 
-// 充電中：充電任務（Action 8），或負責的車輛狀態為充電（3）
+// 充電中：只看任務本身是充電任務（Action 8）。不看 AGV 狀態，避免 AGV 狀態不正確時設備標示也跟著錯
 const ACTION_CHARGE = 8
-const AGV_STATE_CHARGING = 3
-const isCharging = (task: any) => {
-    if (task.Action === ACTION_CHARGE) return true
-    const agvName = String(task.DesignatedAGVName ?? '').trim().toLowerCase()
-    return !!agvName && vehicles.value.some((v: any) => String(v.id).trim().toLowerCase() === agvName && v.state === AGV_STATE_CHARGING)
-}
+const isCharging = (task: any) => task.Action === ACTION_CHARGE
 
 // 未完成任務的起訖站點（Tag）：執行中（State 1）標藍色、待執行（其餘未完成）標橘黃色；同一站點兩種都有時以執行中為準
-// 執行中的充電任務／充電中的車輛改寫「充電中」
+// 執行中的充電任務改寫「充電中」
 // 起點設備只在還沒取貨時標示：執行中且已取貨、或起點是 AGV，就只標終點
 const taskStations = computed(() => {
     const result: Record<string, { state: 'running' | 'charging' | 'waiting'; agv: string }> = {}

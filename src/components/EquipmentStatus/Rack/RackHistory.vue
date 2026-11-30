@@ -11,8 +11,11 @@
                         </el-select>
                     </h3>
                     <div class="content chart-wrapper">
+                        <!-- 可縮放時間軸；換 Rack 時重建圖表，縮放範圍回到全部 -->
                         <LineChart
                             v-if="chartData.length > 0"
+                            :key="selectedWip"
+                            zoomable
                             :datas="chartData"
                             :xAxisName="'時間'"
                             :yAxisName="'水位'"
