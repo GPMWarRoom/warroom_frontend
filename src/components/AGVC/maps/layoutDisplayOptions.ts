@@ -12,3 +12,10 @@ export const hideVehicles = useSessionRef('layout-hide-agv', false, isBoolean)
 
 /** G：隱藏 1 公尺網格 */
 export const hideGrid = useSessionRef('layout-hide-grid', false, isBoolean)
+
+// 管理與設定「地圖規劃」的 T、G 按鈕：與即時監控分開記住，互不影響
+/** T：點位名稱只顯示 Tag ID */
+export const planningShowTagOnly = useSessionRef('planning-tag-only', false, isBoolean)
+
+/** G：隱藏 1 公尺網格 */
+export const planningHideGrid = useSessionRef('planning-hide-grid', false, isBoolean)

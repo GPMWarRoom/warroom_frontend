@@ -1,68 +1,67 @@
 <template>
     <div class="login-container">
         <div class="login-box">
-            <h1>Login</h1>
+            <h1>系統登入</h1>
             <form @submit.prevent="handleLogin">
                 <div class="form-group">
-                    <label for="username">Username</label>
+                    <label for="account">帳號</label>
                     <input
-                        id="username"
-                        v-model="username"
+                        id="account"
+                        v-model="account"
                         type="text"
                         required
-                        placeholder="Enter your username">
+                        autocomplete="username"
+                        placeholder="請輸入帳號">
                 </div>
                 <div class="form-group">
-                    <label for="password">Password</label>
+                    <label for="password">密碼</label>
                     <input
                         id="password"
                         v-model="password"
                         type="password"
                         required
-                        placeholder="Enter your password">
-                </div>
-                <div class="options">
-                    <label class="remember-me">
-                        <input type="checkbox" v-model="rememberMe"> Remember me </label>
-                    <a href="#" class="forgot-password">Forgot Password?</a>
+                        autocomplete="current-password"
+                        placeholder="請輸入密碼">
                 </div>
                 <div v-if="errorMessage" class="error-message">{{ errorMessage }}</div>
-                <button type="submit" :disabled="isLoading"> {{ isLoading ? 'Logging in...' : 'Log In' }} </button>
+                <button type="submit" :disabled="isLoading"> {{ isLoading ? '登入中...' : '登入' }} </button>
+                <a href="#" class="back-link" @click.prevent="goBack">返回</a>
             </form>
         </div>
     </div>
 </template>
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { userStore } from '../stores/user'
+const route = useRoute()
 const router = useRouter()
 const user = userStore()
-const username = ref('')
+const account = ref('')
 const password = ref('')
-const rememberMe = ref(false)
 const isLoading = ref(false)
 const errorMessage = ref('')
+
+/** 回到進入登入頁前的頁面（只接受站內路徑） */
+const redirectPath = () => {
+    const redirect = route.query.redirect
+    return typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('/login') ? redirect : '/'
+}
+
+const goBack = () => router.replace(redirectPath())
 
 const handleLogin = async () => {
     try {
         errorMessage.value = ''
         isLoading.value = true
-
-        const result = await user.login(username.value, password.value)
-        if (result.code === 200) {
-            if (rememberMe.value) {
-                localStorage.setItem('username', username.value)
-            }
-
-            router.push('/overview')
-        } else {
-            errorMessage.value = 'Login failed'
-        }
-
+        const result = await user.login(account.value, password.value)
+        password.value = ''
+        ElMessage.success(`已登入：${result.Account}（${result.RoleName}）`)
+        router.replace(redirectPath())
     } catch (error: any) {
-        console.error('Login failed:', error)
-        errorMessage.value = error.message || 'Login failed. Please try again.'
+        errorMessage.value = error?.response?.data?.message
+            || (error?.response ? '登入失敗，請稍後再試' : '無法連線到伺服器')
     } finally {
         isLoading.value = false
     }
@@ -138,30 +137,9 @@ input:focus {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 25%, transparent);
 }
 
-.options {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 1.25rem;
-    color: var(--text-muted);
-    /* 選項文字顏色 */
-}
 
-.remember-me {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
 
-.forgot-password {
-    color: var(--accent-color);
-    text-decoration: none;
-    font-size: 0.9rem;
-}
 
-.forgot-password:hover {
-    text-decoration: underline;
-}
 
 button {
     width: 100%;
@@ -185,11 +163,18 @@ button:disabled {
     cursor: not-allowed;
 }
 
-/* 複選框樣式 */
-input[type="checkbox"] {
-    width: auto;
-    margin-right: 0.5rem;
-    accent-color: var(--accent-fill);
+
+.back-link {
+    display: block;
+    margin-top: 1rem;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    text-decoration: none;
+}
+
+.back-link:hover {
+    color: var(--accent-color);
 }
 
 .error-message {

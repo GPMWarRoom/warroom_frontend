@@ -13,7 +13,7 @@ import type { MapModel } from '@/models/MapModel'
 import VectorLayer from 'ol/layer/Vector'
 import VectorSource from 'ol/source/Vector'
 import Control from 'ol/control/Control'
-import { showTagOnly, hideVehicles, hideGrid } from './layoutDisplayOptions'
+import { showTagOnly, hideVehicles, hideGrid, planningShowTagOnly, planningHideGrid } from './layoutDisplayOptions'
 import { uiStatsStore } from '@/stores/UiStats'
 
 const map = ref<Map | undefined>()
@@ -32,7 +32,13 @@ const props = defineProps<{
 
 // 即時監控的 AGVS Layout（birdView）字體稍大，其他地圖維持原樣
 const isBirdView = props.showMode === 'birdView';
-const labelFontSize = isBirdView ? 13 : 11;
+// 管理與設定的地圖規劃（planning）：與即時監控 layout 相同的字體、網格與 T／G 按鈕，但沒有 AGV 與任務站點
+const isPlanningView = props.showMode === 'planning';
+const isLayoutView = isBirdView || isPlanningView;
+const labelFontSize = isLayoutView ? 13 : 11;
+// T（只顯示 Tag ID）、G（隱藏網格）的狀態：地圖規劃與即時監控各自記住
+const tagOnlyState = isPlanningView ? planningShowTagOnly : showTagOnly;
+const gridHiddenState = isPlanningView ? planningHideGrid : hideGrid;
 const MAP_FONT_FAMILY = '"Sora", "Microsoft JhengHei", sans-serif';
 
 // AGV 狀態 DOWN（與即時監控傳入的 state 相同：0 idle、1 run、2 down、3 charging）與錯誤標籤底色（白字對比 ≥ 4.5:1）
@@ -169,16 +175,16 @@ const initLayers = () => {
     map.value.addLayer(pointLayer.value);
     map.value.addLayer(vehicleLayer.value);
 
-    if (isBirdView) {
+    if (isLayoutView) {
         gridLayer.value = new VectorLayer({
             source: new VectorSource(),
             style: GRID_STYLE,
             zIndex: 50,
             maxResolution: GRID_MAX_RESOLUTION,
-            visible: !hideGrid.value
+            visible: !gridHiddenState.value
         });
         map.value.addLayer(gridLayer.value);
-        vehicleLayer.value.setVisible(!hideVehicles.value);
+        if (isBirdView) vehicleLayer.value.setVisible(!hideVehicles.value);
         map.value.addControl(createLayoutToggleControl());
     }
 }
@@ -226,29 +232,33 @@ const createLayoutToggleControl = () => {
         element.appendChild(button);
         toggleButtons.push({ button, state });
     };
-    addButton('T', '名稱只顯示 Tag ID', showTagOnly);
-    addButton('H', '隱藏 AGV 與任務站點提示', hideVehicles);
-    addButton('G', '隱藏網格', hideGrid);
+    addButton('T', '名稱只顯示 Tag ID', tagOnlyState);
+    // 地圖規劃沒有 AGV 與任務站點，不需要 H
+    if (isBirdView) addButton('H', '隱藏 AGV 與任務站點提示', hideVehicles);
+    addButton('G', '隱藏網格', gridHiddenState);
     syncToggleButtons();
     return new Control({ element });
 };
 
-if (isBirdView) {
-    watch(showTagOnly, () => {
+if (isLayoutView) {
+    watch(tagOnlyState, () => {
         syncToggleButtons();
         const mapData = getMapData();
         if (mapData) updatePoints(mapData);
     });
+    watch(gridHiddenState, (hidden) => {
+        syncToggleButtons();
+        gridLayer.value?.setVisible(!hidden);
+    });
+}
+
+if (isBirdView) {
     watch(hideVehicles, (hidden) => {
         syncToggleButtons();
         vehicleLayer.value?.setVisible(!hidden);
         // 任務站點提示（執行中／待執行）畫在點位層，需重畫
         const mapData = getMapData();
         if (mapData) updatePoints(mapData);
-    });
-    watch(hideGrid, (hidden) => {
-        syncToggleButtons();
-        gridLayer.value?.setVisible(!hidden);
     });
 }
 
@@ -257,7 +267,7 @@ const renderMapAll = () => {
     const mapData = getMapData();
     
     if (mapData) {
-        if (isBirdView) updateGridLines(mapData);
+        if (isLayoutView) updateGridLines(mapData);
         updatePathLines(mapData);
         updatePoints(mapData);
         updateVehicleMarkers();
@@ -427,7 +437,7 @@ const clearAllLayers = () => {
     gridLayer.value?.getSource()?.clear();
 }
 
-if (isBirdView) {
+if (isLayoutView) {
     // 即時監控每次 AGV／任務推播都會組出新的 mapModel，若整張重畫（路段、點位、車輛）會拖慢更新。
     // 改成只在圖資（點位、路段）換掉時整張重畫；任務站點有變才重畫點位層，車輛有變只重畫車輛層。
     watch(
@@ -560,8 +570,8 @@ const createMapPointFeatures = (mapData: any) => {
         const pY = point.Y ?? point.y ?? 0;
         const stationType = point.StationType ?? point.stationType ?? 0;
         const tagNumber = point.TagNumber ?? point.tagNumber;
-        // 即時監控 layout 按下 T 時名稱只顯示 Tag ID
-        const displayName = isBirdView && showTagOnly.value
+        // 即時監控 layout／地圖規劃按下 T 時名稱只顯示 Tag ID
+        const displayName = isLayoutView && tagOnlyState.value
             ? String(tagNumber ?? '')
             : (point.Graph?.Display ?? point.Name ?? point.name ?? '');
         // 未啟用的點位（Enable = false）畫成紅色叉叉；沒有這個欄位的視為啟用
@@ -626,8 +636,8 @@ const createMapPointFeatures = (mapData: any) => {
             }) : createDisabledPointImage(),
             text: new Text({
                 text: displayName,
-                offsetY: isBirdView ? -17 : -15,
-                font: isBirdView ? `600 ${labelFontSize}px ${MAP_FONT_FAMILY}` : undefined,
+                offsetY: isLayoutView ? -17 : -15,
+                font: isLayoutView ? `600 ${labelFontSize}px ${MAP_FONT_FAMILY}` : undefined,
                 fill: new Fill({
                     color: getTextColor(stationType)
                 }),

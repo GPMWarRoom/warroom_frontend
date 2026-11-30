@@ -1,6 +1,16 @@
 import axios from 'axios';
 import type { AxiosInstance, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { ref } from 'vue'
+import { readSession } from '@/composables/useSessionState'
+
+/** 登入資訊在 sessionStorage 的 key（stores/user.ts 寫入） */
+export const AUTH_SESSION_KEY = 'auth'
+
+// 系統管理者 API 回 401 時的處理（由 stores/user.ts 註冊；這裡不直接 import store，避免循環相依）
+let unauthorizedHandler: (() => void) | null = null
+export function setUnauthorizedHandler(handler: () => void) {
+    unauthorizedHandler = handler
+}
 
 const config = ref<{ API_URL?: string }>({})
 
@@ -43,9 +53,9 @@ http.interceptors.request.use(
             config.baseURL = cfg.API_URL;
         }
 
-        // 統一加入 token
-        const token = localStorage.getItem('token');
-        if (token && config.headers) {
+        // 已登入時帶上 token（請求自己帶 Authorization 時不覆蓋，例如登出）
+        const token = readSession<{ token?: string }>(AUTH_SESSION_KEY)?.token;
+        if (token && config.headers && !config.headers.Authorization) {
             config.headers.Authorization = `Bearer ${token}`;
         }
         
@@ -66,7 +76,10 @@ http.interceptors.response.use(
         if (error.response) {
             switch (error.response.status) {
                 case 401:
-                    // 處理未授權
+                    // 帶著 token 卻被拒絕：登入已失效（登入、登出本身的 401 不算）
+                    if (error.config?.headers?.Authorization && !/\/User\/(Login|Logout)$/i.test(error.config.url || '')) {
+                        unauthorizedHandler?.();
+                    }
                     break;
                 case 403:
                     // 處理禁止訪問

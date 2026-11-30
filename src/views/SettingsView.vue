@@ -2,7 +2,7 @@
     <content-container>
         <div class="h-100">
             <div class="settings-tabbar">
-                <button v-for="tab in TABS" :key="tab.name" type="button" class="settings-tab"
+                <button v-for="tab in visibleTabs" :key="tab.name" type="button" class="settings-tab"
                     :class="{ 'is-active': activeTab === tab.name }" @click="activeTab = tab.name">
                     <el-icon><component :is="tab.icon" /></el-icon>
                     <span>{{ tab.label }}</span>
@@ -11,30 +11,44 @@
             <div class="settings-content">
                 <!-- 用 v-show：LOG 撈取可能還在等 API 回應，切換頁籤時不能卸載 -->
                 <LogDownloadPanel v-show="activeTab === 'log'" v-model:schema="logField" />
-                <DatabaseManager v-show="activeTab === 'database'" :active="pageActive && activeTab === 'database'" />
+                <!-- 資料庫管理、場域規劃只有系統管理者看得到；登出時直接卸載 -->
+                <template v-if="user.isAdmin">
+                    <DatabaseManager v-show="activeTab === 'database'" :active="pageActive && activeTab === 'database'" />
+                    <FieldPlanning v-show="activeTab === 'planning'" :active="pageActive && activeTab === 'planning'" />
+                </template>
             </div>
         </div>
     </content-container>
 </template>
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
-import { Download, Coin } from '@element-plus/icons-vue'
+import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
+import { Download, Coin, Compass } from '@element-plus/icons-vue'
 import ContentContainer from '../components/ContentContainer.vue'
 import LogDownloadPanel from '../components/AGVC/LogDownload/index.vue'
 import DatabaseManager from '../components/DatabaseManager/index.vue'
+import FieldPlanning from '../components/FieldPlanning/index.vue'
 import { realTimeStore } from '../stores/realTime'
+import { userStore } from '../stores/user'
 import { useSignalR } from '@/composables/useSignalR'
 import { useSessionRef, isOneOf } from '@/composables/useSessionState'
 
 const realTimeData = realTimeStore()
+const user = userStore()
 const { on, off, connection, isConnected } = useSignalR()
 
 const TABS = [
-    { name: 'log', label: 'LOG撈取', icon: Download },
-    { name: 'database', label: '資料庫管理', icon: Coin },
+    { name: 'log', label: 'LOG撈取', icon: Download, adminOnly: false },
+    { name: 'database', label: '資料庫管理', icon: Coin, adminOnly: true },
+    { name: 'planning', label: '場域規劃', icon: Compass, adminOnly: true },
 ] as const
 // 自動重新整理後回到原本的頁籤
 const activeTab = useSessionRef<string>('settings-tab', 'log', isOneOf(TABS.map(t => t.name)))
+
+// 系統管理者限定的頁籤：未登入系統管理者時隱藏；登出（含閒置自動登出）時停在這些頁籤就回到 LOG 撈取
+const visibleTabs = computed(() => TABS.filter(tab => !tab.adminOnly || user.isAdmin))
+watch(visibleTabs, tabs => {
+    if (!tabs.some(tab => tab.name === activeTab.value)) activeTab.value = 'log'
+}, { immediate: true })
 
 // 頁面被 keep-alive 快取：離開再回來時資料庫管理要重新向後端取一次
 const pageActive = ref(true)

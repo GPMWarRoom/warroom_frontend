@@ -58,21 +58,24 @@
                     </button>
                 </div>
                 <time class="system-clock" :datetime="nowText">{{ nowText }}</time>
-                <el-dropdown v-if="false">
-                    <span class="user-profile"> {{ userName }} <el-icon>
-                            <ArrowDown />
-                        </el-icon>
+                <!-- 系統帳號：登入後顯示帳號與權限，可登出；系統管理者閒置 10 分鐘自動登出 -->
+                <el-dropdown v-if="user.isLogin" trigger="click" class="user-menu">
+                    <span class="user-profile" :class="{ 'is-admin': user.isAdmin }">
+                        <el-icon><UserFilled /></el-icon>
+                        <span>{{ user.account }}</span>
+                        <span class="role-name">{{ user.roleName }}</span>
+                        <el-icon><ArrowDown /></el-icon>
                     </span>
                     <template #dropdown>
-                        <el-dropdown-menu v-if="isLogin">
-                            <el-dropdown-item>設定</el-dropdown-item>
-                            <el-dropdown-item>登出</el-dropdown-item>
-                        </el-dropdown-menu>
-                        <el-dropdown-menu v-else>
-                            <el-dropdown-item @click="login">登入</el-dropdown-item>
+                        <el-dropdown-menu>
+                            <el-dropdown-item :icon="SwitchButton" @click="logout">登出</el-dropdown-item>
                         </el-dropdown-menu>
                     </template>
                 </el-dropdown>
+                <button v-else type="button" class="login-btn" @click="login">
+                    <el-icon><User /></el-icon>
+                    <span>登入</span>
+                </button>
             </div>
         </header>
         <!-- Main Container -->
@@ -101,7 +104,7 @@
     </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import dayjs from 'dayjs'
 import { useRouter } from "vue-router";
 import { menuRoutes } from "../router";
@@ -109,10 +112,11 @@ import ContentContainer from "../components/ContentContainer.vue";
 import feedbackForm from "../components/feedbackForm.vue";
 import { uiStatsStore } from "../stores/UiStats";
 import type { RouteMeta } from "vue-router";
-import { userStore } from "../stores/user";
+import { userStore, startAdminIdleLogout } from "../stores/user";
 import AlarmMessage from "../components/Alarms/AlarmMessage.vue";
 import { useRoute } from "vue-router";
-import { BellFilled, ArrowDown, Fold, Expand, Moon, Sunny } from '@element-plus/icons-vue'
+import { BellFilled, ArrowDown, Fold, Expand, Moon, Sunny, User, UserFilled, SwitchButton } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { useAlarmStore } from '@/stores/alert'
 import { useSessionRef } from '@/composables/useSessionState'
 
@@ -146,17 +150,22 @@ const tickClock = () => {
 onMounted(tickClock)
 onUnmounted(() => window.clearTimeout(clockTimer))
 
-const isLogin = computed(() => {
-    return user.getIsLogin
-})
-
-const userName = computed(() => {
-    return user.name
-})
-
 const login = () => {
-    router.push('/login')
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
 }
+
+const logout = () => {
+    user.logout()
+    ElMessage.success('已登出')
+}
+
+// 頁面載入時確認登入仍有效（後端重新啟動後要重新登入），並開始監看系統管理者閒置時間
+let stopIdleLogout: (() => void) | undefined
+onMounted(() => {
+    user.verify()
+    stopIdleLogout = startAdminIdleLogout()
+})
+onUnmounted(() => stopIdleLogout?.())
 </script>
 <style scoped>
 .app-header {
@@ -198,11 +207,52 @@ const login = () => {
     font-weight: bold;
 }
 
+.user-menu {
+    margin-left: 12px;
+}
+
 .user-profile {
     cursor: pointer;
     display: flex;
     align-items: center;
     gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-pill);
+    color: var(--text-color);
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.user-profile .role-name {
+    font-weight: normal;
+    opacity: 0.7;
+}
+
+.user-profile.is-admin {
+    border-color: var(--accent-color);
+}
+
+.login-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    margin-left: 12px;
+    padding: 0 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-color);
+    cursor: pointer;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.login-btn:hover {
+    color: var(--accent-color);
+    border-color: var(--accent-color);
 }
 
 .app-container {

@@ -1,34 +1,28 @@
-// api/user.ts
+// api/user.ts：系統帳號（後端 public."Userinfo"）登入、登出與目前登入資訊
 
-import http from '../utils/http';
+import { get, post } from '../utils/http';
 
-const api = {
-    login: '/api/user/login',
-    users: '/api/user/info'
+/** 權限種類：0=一般使用者、1=系統管理者 */
+export const USER_ROLE = {
+    User: 0,
+    Admin: 1
+} as const
+
+export interface LoginResult {
+    Token: string
+    Account: string
+    Role: number
+    RoleName: string
 }
 
 export const userApi = {
-    //登录
-    login: async (params: LoginParams) => {
-        return await http.post<LoginResponse>(api.login, params).then(res => res.data);
-    },
+    login: (account: string, password: string) =>
+        post('/api/User/Login', { Account: account, Password: password }) as unknown as Promise<LoginResult>,
 
-    //获取用户信息
-    getUserInfo: async () => {
-        const token = localStorage.getItem('token');
-        if (!token) return Promise.reject(new Error('用户未登录'));
-        return await http.get(api.users).then(res => res.data);
-    }
-}
+    /** 確認 token 是否仍有效（後端重新啟動後 token 會失效） */
+    me: () => get('/api/User/Me') as unknown as Promise<LoginResult>,
 
-export interface LoginParams {
-    username: string;
-    password: string;
-}
-
-export interface LoginResponse {
-    code: number;
-    data: {
-        token: string;
-    };
+    /** 登出時本機登入資訊已清掉，token 直接帶在這次請求上 */
+    logout: (token: string): Promise<unknown> =>
+        post('/api/User/Logout', null, { headers: { Authorization: `Bearer ${token}` } })
 }

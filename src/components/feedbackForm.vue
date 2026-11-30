@@ -109,7 +109,7 @@ import { db } from "../utils/firebase";
 import { collection, addDoc, getDocs, query, orderBy, updateDoc, doc } from 'firebase/firestore';
 import { userStore } from "../stores/user";
 
-const isAdmin = ref(userStore().role === "admin")
+const isAdmin = ref(userStore().isAdmin)
 const hover = ref(false);
 const isFormOpen = ref(false);
 const isLogOpen = ref(false);
