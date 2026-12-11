@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
-import { DataBoard, InfoFilled, Management, MapLocation, Setting } from '@element-plus/icons-vue'
+import { Aim, DataBoard, InfoFilled, Management, MapLocation, Setting } from '@element-plus/icons-vue'
+import { userStore } from '../stores/user'
 const routes: RouteRecordRaw[] = [
   {
     path: '/',
@@ -53,6 +54,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    // 系統管理者限定：選單只在登入系統管理者時顯示，未登入直接開網址會轉到登入頁
+    path: '/troubleshoot',
+    name: 'Troubleshoot',
+    component: () => import('../views/TroubleshootView.vue'),
+    meta: {
+      title: '問題排查',
+      icon: Aim,
+      showInMenu: true,
+      adminOnly: true
+    }
+  },
+  {
     path: '/login',
 
     name: 'Login',
@@ -70,6 +83,13 @@ const router = createRouter({
   routes
 })
 
+// 系統管理者限定的頁面：未登入系統管理者時先登入，登入後回到原頁面
+router.beforeEach(to => {
+  if (to.meta.adminOnly && !userStore().isAdmin) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+})
+
 export const menuRoutes = routes.filter(route => route.meta && route.meta.showInMenu)
   .map(route => {
     return {
@@ -77,7 +97,8 @@ export const menuRoutes = routes.filter(route => route.meta && route.meta.showIn
       name: route.name,
       icon: route.meta?.icon,
       title: route.meta?.title,
-      showInMenu: route.meta?.showInMenu
+      showInMenu: route.meta?.showInMenu,
+      adminOnly: route.meta?.adminOnly === true
     }
   });
 

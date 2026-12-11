@@ -57,7 +57,8 @@
                         <span>明亮</span>
                     </button>
                 </div>
-                <time class="system-clock" :datetime="nowText">{{ nowText }}</time>
+                <!-- 時間點兩下：快速登入 gpm（不需密碼） -->
+                <time class="system-clock" :datetime="nowText" @dblclick="quickLogin">{{ nowText }}</time>
                 <!-- 系統帳號：登入後顯示帳號與權限，可登出；系統管理者閒置 10 分鐘自動登出 -->
                 <el-dropdown v-if="user.isLogin" trigger="click" class="user-menu">
                     <span class="user-profile" :class="{ 'is-admin': user.isAdmin }">
@@ -104,7 +105,7 @@
     </div>
 </template>
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import dayjs from 'dayjs'
 import { useRouter } from "vue-router";
 import { menuRoutes } from "../router";
@@ -117,6 +118,8 @@ import AlarmMessage from "../components/Alarms/AlarmMessage.vue";
 import { useRoute } from "vue-router";
 import { BellFilled, ArrowDown, Fold, Expand, Moon, Sunny, User, UserFilled, SwitchButton } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import { QUICK_LOGIN_ACCOUNT } from '@/api/user'
+import { errorMessage } from '@/utils/http'
 import { useAlarmStore } from '@/stores/alert'
 import { useSessionRef } from '@/composables/useSessionState'
 
@@ -124,7 +127,12 @@ const alarmStore = useAlarmStore()
 const route = useRoute();
 const router = useRouter();
 const user = userStore();
-const menu = menuRoutes as RouteMeta[];
+// 系統管理者限定的頁面（問題排查）只在登入系統管理者時出現在選單
+const menu = computed(() => (menuRoutes as RouteMeta[]).filter(item => !item.adminOnly || user.isAdmin));
+// 停在系統管理者限定的頁面時登出（含閒置自動登出、登入失效）：回到概覽
+watch(() => user.isAdmin, isAdmin => {
+    if (!isAdmin && route.meta.adminOnly) router.replace('/');
+});
 // 側邊選單收合狀態在自動重新整理後保留
 const isCollapse = useSessionRef('side-collapsed', false, v => typeof v === 'boolean');
 const uiStats = uiStatsStore();
@@ -157,6 +165,26 @@ const login = () => {
 const logout = () => {
     user.logout()
     ElMessage.success('已登出')
+}
+
+// 右上方時間點兩下：快速登入 gpm（不需密碼；後端 appsettings.json 的 QuickLogin:Enabled 可關閉）
+let quickLoggingIn = false
+const quickLogin = async () => {
+    window.getSelection()?.removeAllRanges()
+    if (quickLoggingIn) return
+    if (user.isLogin && user.account === QUICK_LOGIN_ACCOUNT) {
+        ElMessage.info(`已經以 ${user.account} 登入`)
+        return
+    }
+    quickLoggingIn = true
+    try {
+        const result = await user.quickLogin()
+        ElMessage.success(`已登入 ${result.Account}（${result.RoleName}）`)
+    } catch (err) {
+        ElMessage.error(errorMessage(err))
+    } finally {
+        quickLoggingIn = false
+    }
 }
 
 // 頁面載入時確認登入仍有效（後端重新啟動後要重新登入），並開始監看系統管理者閒置時間
@@ -372,6 +400,8 @@ onUnmounted(() => stopIdleLogout?.())
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--text-color);
+  /* 點兩下快速登入時不要反白選取文字 */
+  user-select: none;
 }
 .theme-switch .el-icon {
   font-size: 14px;

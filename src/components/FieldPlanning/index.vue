@@ -4,6 +4,7 @@
             <el-radio-group v-model="activeView">
                 <el-radio-button value="map">地圖規劃</el-radio-button>
                 <el-radio-button value="equipment">設備總表</el-radio-button>
+                <el-radio-button value="hub">網路 Hub</el-radio-button>
             </el-radio-group>
             <div class="field-select">
                 <span>場域</span>
@@ -15,12 +16,15 @@
         <MapPlanning v-show="activeView === 'map'" :schema="field" :active="active && activeView === 'map'" />
         <EquipmentTable v-show="activeView === 'equipment'" :schema="field" :schemaLabel="fieldLabel"
             :active="active && activeView === 'equipment'" />
+        <HubPlanning v-show="activeView === 'hub'" :schema="field" :schemaLabel="fieldLabel"
+            :active="active && activeView === 'hub'" />
     </div>
 </template>
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import MapPlanning from './MapPlanning.vue'
 import EquipmentTable from './EquipmentTable.vue'
+import HubPlanning from './HubPlanning.vue'
 import { realTimeStore } from '@/stores/realTime'
 import { useSessionRef, isOneOf } from '@/composables/useSessionState'
 
@@ -31,7 +35,7 @@ defineProps<{
 
 const realTimeData = realTimeStore()
 
-const VIEWS = ['map', 'equipment'] as const
+const VIEWS = ['map', 'equipment', 'hub'] as const
 const activeView = useSessionRef<string>('planning-view', 'map', isOneOf(VIEWS))
 
 // 場域與場域資訊分開：預設帶入場域資訊目前的場域，之後各自切換互不影響

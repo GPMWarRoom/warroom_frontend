@@ -19,3 +19,10 @@ export const planningShowTagOnly = useSessionRef('planning-tag-only', false, isB
 
 /** G：隱藏 1 公尺網格 */
 export const planningHideGrid = useSessionRef('planning-hide-grid', false, isBoolean)
+
+// 管理與設定「問題排查」的 T、G 按鈕：同樣分開記住
+/** T：點位名稱只顯示 Tag ID */
+export const troubleshootShowTagOnly = useSessionRef('troubleshoot-tag-only', true, isBoolean)
+
+/** G：隱藏 1 公尺網格 */
+export const troubleshootHideGrid = useSessionRef('troubleshoot-hide-grid', false, isBoolean)

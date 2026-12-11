@@ -77,7 +77,7 @@ http.interceptors.response.use(
             switch (error.response.status) {
                 case 401:
                     // 帶著 token 卻被拒絕：登入已失效（登入、登出本身的 401 不算）
-                    if (error.config?.headers?.Authorization && !/\/User\/(Login|Logout)$/i.test(error.config.url || '')) {
+                    if (error.config?.headers?.Authorization && !/\/User\/(Login|QuickLogin|Logout)$/i.test(error.config.url || '')) {
                         unauthorizedHandler?.();
                     }
                     break;
@@ -131,5 +131,20 @@ export function del<T = any>(
     return http.delete(url, config).then(response => response.data);
 }
 
+/** 組出完整的 API 網址，給瀏覽器直接開啟的連結用（例如下載檔案）；一般請求用上面的 get / post 即可 */
+export async function apiUrl(path: string): Promise<string> {
+    const cfg = await loadConfig();
+    return (cfg.API_URL || '') + path;
+}
+
+/** 後端錯誤回 { message } 時顯示該訊息；其他情況顯示 axios 的訊息 */
+export function errorMessage(err: any): string {
+    const data = err?.response?.data
+    if (data && typeof data === 'object' && typeof data.message === 'string') return data.message
+    if (err?.code === 'ECONNABORTED') return '等候後端回應逾時'
+    if (err?.response?.status) return `後端回應 HTTP ${err.response.status}`
+    return err?.message || '未知錯誤'
+}
+
 // 導出實例
-export default http; 
+export default http;

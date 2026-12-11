@@ -1,15 +1,17 @@
-import axios from 'axios'
-import type { AxiosInstance } from 'axios'
+import http from '../utils/http'
 
 /**
- * 撈 LOG API（GPM_Tools_API）
+ * 撈 LOG（GPM_Tools_API）
  *
  * GPM_Tools_API 架在各場域派車主機上（預設 http://<主機IP>:5051），只提供六支撈取 API：
  *   GET /api/log/{kind}?date=yyyy-MM-dd&includeConfig=true&agvName=xxx&area=場域  → 直接回傳 zip
  *
- * area 會被 API 當成存放資料夾（ApilogFilelocat + 場域名稱），這裡直接帶 dashboard 的 schema。
+ * 前端不直接呼叫派車主機的 tools，一律呼叫 dashboardServer，由後端代為呼叫並把 zip 串流回來：
+ *   GET {API_URL}/api/LogTools/{schema}/{kind}?date=&includeConfig=&agvName=&host=
+ * host 是畫面上的派車系統 IP（可含埠號）；後端也會在沒帶 host 時自己用資料庫的 IP。
+ * area 由後端帶 dashboard 的 schema（tools 會當成存放資料夾：ApilogFilelocat + 場域名稱）。
  *
- * API 位址預設由 dashboardServer 提供：派車主機 IP 與抓派車地圖用的是同一個
+ * 派車主機位址預設由 dashboardServer 提供：派車主機 IP 與抓派車地圖用的是同一個
  * （SysStatus.ExternalNetworkIP），只有埠號不同（預設 5051）。
  *
  * public/config.json 的 LogApi 只是覆寫／備援：
@@ -175,8 +177,8 @@ async function fetchBaseFromServer(schema: string): Promise<string> {
  * 3. dashboardServer 回報的派車主機位址（與抓派車地圖同一個 IP）
  * 4. config.json 的 default
  *
- * 都沒有就回空字串（畫面會提示取不到位址），不再退回 dashboard 的 API_URL，
- * 免得把撈 LOG 的請求送到 dashboardServer 上。
+ * 都沒有就回空字串（畫面會提示取不到位址）。
+ * 這個位址只用來告訴 dashboardServer 要轉送到哪一台，前端不會直接連線。
  */
 export async function getLogApiBase(schema: string): Promise<string> {
     const override = getIpOverride(schema)
@@ -246,8 +248,14 @@ function unique(names?: string[]): string[] {
     return Array.from(new Set((names || []).filter(Boolean).map(String)))
 }
 
-/** 撈 LOG 專用的 axios：撈檔（尤其車載 SFTP）會跑一陣子，不設 timeout */
-const logHttp: AxiosInstance = axios.create({ timeout: 0 })
+/** 把 tools 位址（http://10.22.141.10:5051）轉成交給 dashboardServer 的 host（10.22.141.10:5051） */
+function toolsHost(base: string): string {
+    try {
+        return new URL(base).host
+    } catch {
+        return ''
+    }
+}
 
 /** 從回應標頭取出檔名 */
 function pickFileName(disposition: string | undefined, fallback: string): string {
@@ -268,15 +276,15 @@ export interface DownloadResult {
 }
 
 /**
- * 呼叫撈 LOG API 並讓瀏覽器存檔。
+ * 請 dashboardServer 撈 LOG 並讓瀏覽器存檔。
  *
- * 六種 LOG（含車載／車控）都送到該區域派車主機上的 tools，由 tools 執行撈取，
- * 所以一律需要派車系統的位址（base），不依賴 dashboard 資料庫有沒有上報紀錄。
+ * 六種 LOG（含車載／車控）都由該區域派車主機上的 tools 執行撈取；
+ * 前端只呼叫 dashboardServer，由後端代為呼叫 tools 並把 zip 轉回來。
  *
  * API 是「撈完才回應」：車載 LOG 可能要好幾分鐘，這段期間請求會一直等著，
  * 所以這裡不設 timeout，成功／失敗都以 API 的回應為準。
  *
- * @param base 該區域 tools 的位址，例如 http://10.22.141.10:5051
+ * @param base 該區域 tools 的位址，例如 http://10.22.141.10:5051（只取 IP 與埠號交給後端）
  * @param onProgress 已接收位元組 / 總位元組（總長度未知時為 0）；撈取階段不會有進度
  */
 export async function downloadLog(
@@ -286,14 +294,16 @@ export async function downloadLog(
     params: CollectParams,
     onProgress?: (loaded: number, total: number) => void
 ): Promise<DownloadResult> {
-    const res = await logHttp.get(`${base.replace(/\/+$/, '')}/api/log/${kind}`, {
+    const host = toolsHost(base)
+    const res = await http.get(`/api/LogTools/${encodeURIComponent(schema)}/${kind}`, {
         params: {
             date: params.date,
             includeConfig: params.includeConfig,
-            area: schema,
-            ...(params.agvName ? { agvName: params.agvName } : {})
+            ...(params.agvName ? { agvName: params.agvName } : {}),
+            ...(host ? { host } : {})
         },
         responseType: 'blob',
+        timeout: 0,
         onDownloadProgress: e => onProgress?.(e.loaded, e.total ?? 0)
     })
 
@@ -339,7 +349,8 @@ export async function pickLogApiError(err: any, fallback = '撈取失敗'): Prom
         // 不是 JSON 就往下走
     }
     if (err?.message === 'Network Error') {
-        return '無法連線到該區域的 tools，請確認派車系統 IP 是否正確、網路是否可通、tools 是否已啟動'
+        return '與 dashboardServer 的連線中斷，請確認 dashboard 後端是否正常運作'
     }
+    if (err?.response?.status) return `dashboardServer 回應 HTTP ${err.response.status}`
     return err?.message || fallback
 }

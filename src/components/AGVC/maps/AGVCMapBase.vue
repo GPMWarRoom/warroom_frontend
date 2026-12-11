@@ -13,8 +13,9 @@ import type { MapModel } from '@/models/MapModel'
 import VectorLayer from 'ol/layer/Vector'
 import VectorSource from 'ol/source/Vector'
 import Control from 'ol/control/Control'
-import { showTagOnly, hideVehicles, hideGrid, planningShowTagOnly, planningHideGrid } from './layoutDisplayOptions'
+import { showTagOnly, hideVehicles, hideGrid, planningShowTagOnly, planningHideGrid, troubleshootShowTagOnly, troubleshootHideGrid } from './layoutDisplayOptions'
 import { uiStatsStore } from '@/stores/UiStats'
+import type { MapTrackLine } from './mapTypes'
 
 const map = ref<Map | undefined>()
 const vehicleLayer = ref<VectorLayer<VectorSource>>()
@@ -22,23 +23,35 @@ const pointLayer = ref<VectorLayer<VectorSource>>()
 const pathLayer = ref<VectorLayer<VectorSource>>()
 const taskPathLayer = ref<VectorLayer<VectorSource>>()
 const gridLayer = ref<VectorLayer<VectorSource>>()
+const trackLayer = ref<VectorLayer<VectorSource>>()
 const props = defineProps<{
     mapId: string
     mapModel: any
     showMode?: string
     pathUseStats?: any[]
     taskPath?: number[]
+    /** 問題排查：車輛軌跡 */
+    tracks?: MapTrackLine[]
+    /** 問題排查：數字改變時把鏡頭對準軌跡範圍（每次查詢加一） */
+    fitKey?: number
+}>()
+
+const emit = defineEmits<{
+    /** 問題排查：點地圖時回傳座標與目前解析度（每像素幾個地圖單位），用來找最近的軌跡點 */
+    (e: 'mapClick', payload: { coordinate: [number, number]; resolution: number }): void
 }>()
 
 // 即時監控的 AGVS Layout（birdView）字體稍大，其他地圖維持原樣
 const isBirdView = props.showMode === 'birdView';
 // 管理與設定的地圖規劃（planning）：與即時監控 layout 相同的字體、網格與 T／G 按鈕，但沒有 AGV 與任務站點
 const isPlanningView = props.showMode === 'planning';
-const isLayoutView = isBirdView || isPlanningView;
+// 問題排查（troubleshoot）：同上，另外畫 LOG 的車輛軌跡與播放中的車輛位置
+const isTroubleshootView = props.showMode === 'troubleshoot';
+const isLayoutView = isBirdView || isPlanningView || isTroubleshootView;
 const labelFontSize = isLayoutView ? 13 : 11;
-// T（只顯示 Tag ID）、G（隱藏網格）的狀態：地圖規劃與即時監控各自記住
-const tagOnlyState = isPlanningView ? planningShowTagOnly : showTagOnly;
-const gridHiddenState = isPlanningView ? planningHideGrid : hideGrid;
+// T（只顯示 Tag ID）、G（隱藏網格）的狀態：地圖規劃、問題排查與即時監控各自記住
+const tagOnlyState = isPlanningView ? planningShowTagOnly : isTroubleshootView ? troubleshootShowTagOnly : showTagOnly;
+const gridHiddenState = isPlanningView ? planningHideGrid : isTroubleshootView ? troubleshootHideGrid : hideGrid;
 const MAP_FONT_FAMILY = '"Sora", "Microsoft JhengHei", sans-serif';
 
 // AGV 狀態 DOWN（與即時監控傳入的 state 相同：0 idle、1 run、2 down、3 charging）與錯誤標籤底色（白字對比 ≥ 4.5:1）
@@ -120,6 +133,9 @@ const handleSingleClick = (evt: any) => {
         x: evt.originalEvent.clientX,
         y: evt.originalEvent.clientY
     }
+    if (isTroubleshootView) {
+        emit('mapClick', { coordinate: evt.coordinate as [number, number], resolution: map.value?.getView().getResolution() ?? 1 });
+    }
     if (props.showMode === 'tagStopStats') {
         map.value?.forEachFeatureAtPixel(evt.pixel, (feature) => {
             const info = feature.get('TagStopInfo');
@@ -174,6 +190,11 @@ const initLayers = () => {
     map.value.addLayer(taskPathLayer.value);
     map.value.addLayer(pointLayer.value);
     map.value.addLayer(vehicleLayer.value);
+    if (isTroubleshootView) {
+        // 軌跡在路線之上、點位之下，Tag 名稱不會被線蓋住
+        trackLayer.value = new VectorLayer({ source: new VectorSource(), zIndex: 150 });
+        map.value.addLayer(trackLayer.value);
+    }
 
     if (isLayoutView) {
         gridLayer.value = new VectorLayer({
@@ -233,7 +254,7 @@ const createLayoutToggleControl = () => {
         toggleButtons.push({ button, state });
     };
     addButton('T', '名稱只顯示 Tag ID', tagOnlyState);
-    // 地圖規劃沒有 AGV 與任務站點，不需要 H
+    // 地圖規劃、問題排查沒有即時的 AGV 與任務站點，不需要 H
     if (isBirdView) addButton('H', '隱藏 AGV 與任務站點提示', hideVehicles);
     addButton('G', '隱藏網格', gridHiddenState);
     syncToggleButtons();
@@ -274,6 +295,7 @@ const renderMapAll = () => {
         if (props.taskPath && props.taskPath.length > 0) {
             updateTaskPath(props.taskPath);
         }
+        if (isTroubleshootView) updateTracks();
     } else {
         // 無有效地圖時清空圖層，避免殘留其他場域內容
         clearAllLayers();
@@ -404,6 +426,25 @@ function updateVehicleMarkers() {
             }),
             zIndex: 999999,
         }))
+        // 問題排查：最近一段路徑（較粗）與車頭方向箭頭
+        const trail = vehicle.trail as [number, number][] | undefined
+        if (trail && trail.length > 1) {
+            const trailFeature = new Feature({ geometry: new LineString(trail) })
+            trailFeature.setStyle(new Style({
+                stroke: new Stroke({ color: hexToRgba(vehicleColor, 0.9), width: 6, lineCap: 'round', lineJoin: 'round' }),
+                zIndex: 1500,
+            }))
+            source.addFeature(trailFeature)
+        }
+        if (typeof vehicle.theta === 'number' && Number.isFinite(vehicle.theta)) {
+            const headingFeature = new Feature({ geometry: new Point([vX, vY]) })
+            headingFeature.setStyle(new Style({
+                // 箭頭圖示朝上（+Y）；Theta 是自 +X 逆時針的角度，OpenLayers 的 rotation 是順時針弧度
+                image: new Icon({ src: getHeadingIconSrc(vehicleColor), rotation: (90 - vehicle.theta) * Math.PI / 180, rotateWithView: true }),
+                zIndex: 2001,
+            }))
+            source.addFeature(headingFeature)
+        }
         source.addFeature(glowFeature)
         source.addFeature(iconFeature)
 
@@ -435,6 +476,53 @@ const clearAllLayers = () => {
     vehicleLayer.value?.getSource()?.clear();
     taskPathLayer.value?.getSource()?.clear();
     gridLayer.value?.getSource()?.clear();
+    trackLayer.value?.getSource()?.clear();
+}
+
+// 車頭方向箭頭：圖示中心是車輛位置，箭頭畫在上緣，旋轉後就會出現在車頭那一側
+const headingIconCache: Record<string, string> = {};
+const getHeadingIconSrc = (color: string) => {
+    if (!headingIconCache[color]) {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56">
+            <path d="M28 1 L36 13 L28 10 L20 13 Z" fill="${color}" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+        </svg>`;
+        headingIconCache[color] = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+    return headingIconCache[color];
+};
+
+/** 問題排查：畫車輛軌跡 */
+const updateTracks = () => {
+    const source = trackLayer.value?.getSource();
+    if (!source) return;
+    source.clear();
+    const features = (props.tracks || [])
+        .filter(line => line.coords.length > 1)
+        .map(line => {
+            const feature = new Feature({ geometry: new LineString(line.coords) });
+            feature.setStyle(new Style({
+                stroke: new Stroke({ color: hexToRgba(line.color, 0.85), width: 3, lineCap: 'round', lineJoin: 'round' })
+            }));
+            return feature;
+        });
+    source.addFeatures(features);
+};
+
+/** 問題排查：鏡頭對準軌跡範圍（沒有軌跡時對準圖資） */
+const fitToTracks = () => {
+    if (!map.value) return;
+    const coords = (props.tracks || []).flatMap(line => line.coords);
+    if (!coords.length) return;
+    const extent = boundingExtent(coords);
+    // 範圍太小（車輛停在原地）時至少看 6 公尺見方
+    const [minX, minY, maxX, maxY] = extent;
+    const pad = Math.max(0, 3 - (maxX - minX) / 2, 3 - (maxY - minY) / 2);
+    map.value.getView().fit([minX - pad, minY - pad, maxX + pad, maxY + pad], { padding: [60, 60, 60, 60], duration: 400 });
+};
+
+if (isTroubleshootView) {
+    watch(() => props.tracks, updateTracks);
+    watch(() => props.fitKey, () => nextTick(fitToTracks));
 }
 
 if (isLayoutView) {

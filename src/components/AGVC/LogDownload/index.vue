@@ -60,7 +60,7 @@
                 <div class="source-hint">
                     <div>來源：{{ currentKind.source }}</div>
                     <div :class="{ 'is-error': !apiBase }">
-                        送往 tools：{{ apiBase || '尚未填入派車系統 IP' }}
+                        由 dashboardServer 轉送至 tools：{{ apiBase || '尚未填入派車系統 IP' }}
                     </div>
                 </div>
 
@@ -220,9 +220,10 @@ async function fetchDbAgvNames(): Promise<string[]> {
 }
 
 /**
- * 送往的 tools 位址：一律以畫面上的「派車系統 IP」為準。
+ * 要轉送的 tools 位址：一律以畫面上的「派車系統 IP」為準。
  * 六種 LOG（含車載／車控）都是由該區域派車主機上的 tools 撈取，所以每一種都要有這個 IP；
- * 只要 dashboard 連得到該區域網路就能下指令，不需要資料庫有上報紀錄。
+ * 前端只呼叫 dashboardServer，由後端代為呼叫 tools，只要 dashboardServer 連得到該區域網路即可，
+ * 不需要資料庫有上報紀錄。
  */
 const apiBase = computed(() => normalizeApiBase(ipInput.value, serverPort.value))
 

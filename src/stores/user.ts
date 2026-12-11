@@ -44,6 +44,15 @@ export const userStore = defineStore('user', {
             markActivity(true)
             return result
         },
+        /** 快速登入 gpm（畫面右上方時間點兩下）；原本登入其他帳號時，舊 token 一併作廢 */
+        async quickLogin() {
+            const oldToken = this.token
+            const result = await userApi.quickLogin()
+            this.setSession(result)
+            markActivity(true)
+            if (oldToken && oldToken !== result.Token) userApi.logout(oldToken).catch(() => { /* 到期也會失效 */ })
+            return result
+        },
         setSession(result: LoginResult) {
             this.token = result.Token
             this.account = result.Account

@@ -23,7 +23,8 @@
                                 <el-option v-for="d in IDLE_DAY_OPTIONS" :key="d" :label="`超過 ${d} 天未讀寫`" :value="d" />
                             </el-select>
                         </div>
-                        <el-button :icon="Refresh" :loading="loading" @click="load">重新整理</el-button>
+                        <el-button :icon="Files" @click="exportsVisible = true">匯出檔（{{ exportList?.Files.length ?? 0 }}）</el-button>
+                        <el-button :icon="Refresh" :loading="loading" @click="refresh">重新整理</el-button>
                     </div>
                 </div>
             </template>
@@ -39,6 +40,20 @@
                 :title="`PostgreSQL ${overview.ServerVersion} 沒有資料表最後讀取時間（16 版以上才有），閒置判定只看最後修改時間與目前連線`" />
             <el-alert v-if="overview && !overview.HasFileTime" type="info" :closable="false" show-icon
                 title="資料庫帳號沒有讀取資料檔時間的權限，最後修改時間以 autovacuum / analyze 時間估算，可能比實際晚" />
+            <el-alert v-if="job && job.Id !== dismissedJobId" :type="jobAlertType" :closable="!jobRunning" show-icon
+                @close="dismissedJobId = job.Id">
+                <template #title>{{ jobTitle }}</template>
+                <div class="job-body">
+                    <div class="job-line">
+                        <span>{{ jobDetail }}</span>
+                        <el-button v-if="jobRunning" size="small" :loading="canceling" :disabled="job.CancelRequested"
+                            @click="confirmCancel">{{ job.CancelRequested ? '取消中…' : '取消' }}</el-button>
+                    </div>
+                    <el-progress v-if="jobRunning && job.Kind === 'Purge'" :percentage="jobPercent" :stroke-width="6"
+                        class="job-progress" />
+                    <div v-for="r in jobErrors" :key="r.Table" class="job-error">{{ r.Table }}：{{ r.Error }}</div>
+                </div>
+            </el-alert>
 
             <div class="table-wrap">
                 <el-table :data="rows" row-key="key" height="100%" size="small" v-loading="loading"
@@ -78,8 +93,18 @@
                     <el-table-column label="大小" width="100" align="right">
                         <template #default="{ row }">{{ formatBytes(row.sizeBytes) }}</template>
                     </el-table-column>
-                    <el-table-column label="操作" width="90" align="center" class-name="col-action">
+                    <el-table-column label="操作" width="280" align="center" class-name="col-action">
                         <template #default="{ row }">
+                            <template v-if="row.level === 'database'">
+                                <el-tooltip :disabled="!jobRunning" content="已有匯出或清除工作進行中" placement="left">
+                                    <span class="action-group">
+                                        <el-button link type="primary" :icon="Download" :disabled="jobRunning || !!row.error"
+                                            @click="confirmExport(row)">匯出</el-button>
+                                        <el-button link type="warning" :icon="Brush" :disabled="jobRunning || !!row.error"
+                                            @click="openPurge(row)">清除舊資料</el-button>
+                                    </span>
+                                </el-tooltip>
+                            </template>
                             <template v-if="row.level !== 'table'">
                                 <el-tooltip v-if="row.protectedReason" :content="row.protectedReason" placement="left">
                                     <span><el-button link type="danger" :icon="Delete" disabled>移除</el-button></span>
@@ -93,16 +118,51 @@
                 </el-table>
             </div>
         </el-card>
+
+        <el-dialog v-model="exportsVisible" title="匯出檔" width="820px" @open="loadExports">
+            <div class="export-info" v-if="exportList">
+                存放位置（伺服器）：{{ exportList.Directory }} · 剩餘空間 {{ formatBytes(exportList.FreeBytes) }}
+            </div>
+            <el-table :data="exportList?.Files ?? []" size="small" max-height="420" empty-text="還沒有匯出檔">
+                <el-table-column label="檔名" prop="Name" min-width="280" />
+                <el-table-column label="大小" width="100" align="right">
+                    <template #default="{ row }">{{ formatBytes(row.SizeBytes) }}</template>
+                </el-table-column>
+                <el-table-column label="匯出時間" width="170">
+                    <template #default="{ row }">{{ formatTime(row.CreatedAt) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="150" align="center">
+                    <template #default="{ row }">
+                        <el-button link type="primary" :icon="Download" :loading="downloadingName === row.Name"
+                            @click="downloadExport(row)">下載</el-button>
+                        <el-button link type="danger" :icon="Delete" @click="confirmDeleteExport(row)">刪除</el-button>
+                    </template>
+                </el-table-column>
+            </el-table>
+            <div class="export-info restore-hint">
+                匯出檔是 pg_dump 自訂格式（已壓縮）。還原時先建立空的資料庫，再執行
+                <code>pg_restore -h 主機 -U 帳號 -d 資料庫 檔名.dump</code>；加 <code>-n schema</code> 或 <code>-t 資料表</code> 可只還原一部分。
+            </div>
+        </el-dialog>
+
+        <PurgeDialog v-model="purgeVisible" :database="purgeTarget" :busy="jobRunning"
+            :last-export="lastExportOf(purgeTarget)" @started="onPurgeStarted" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, h } from 'vue'
+import { ref, computed, watch, h, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Coin, Folder, Grid, Refresh, Delete, Search } from '@element-plus/icons-vue'
+import { Coin, Folder, Grid, Refresh, Delete, Search, Download, Brush, Files } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
-import { getDatabaseOverview, dropDatabase, dropSchema } from '@api/database'
-import type { DatabaseOverview, DatabaseInfo, SchemaInfo, TableInfo } from '@api/database'
+import {
+    getDatabaseOverview, dropDatabase, dropSchema, getDatabaseExports, startDatabaseExport, deleteDatabaseExport,
+    getExportDownloadUrl, getDatabaseJob, cancelDatabaseJob
+} from '@api/database'
+import type {
+    DatabaseOverview, DatabaseInfo, SchemaInfo, TableInfo, DatabaseExportList, DatabaseExportFile, DatabaseJob
+} from '@api/database'
+import PurgeDialog from './PurgeDialog.vue'
 
 /** 頁面不持續更新：只有切到此頁籤（含進入頁面、重新整理網頁）或按重新整理時向後端取一次 */
 const props = defineProps<{ active: boolean }>()
@@ -126,6 +186,8 @@ interface TreeRow {
     connections: number
     tableCount: number
     protectedReason: string | null
+    /** 資料庫無法讀取時的原因（不能匯出或清除） */
+    error?: string | null
     children?: TreeRow[]
 }
 
@@ -271,6 +333,7 @@ function buildDatabase(db: DatabaseInfo): TreeRow {
         connections: db.Connections,
         tableCount: 0,
         protectedReason: db.ProtectedReason,
+        error: db.Error,
         children
     }
 }
@@ -403,9 +466,234 @@ async function confirmDelete(row: TreeRow) {
     }
 }
 
+// ===== 匯出與清除舊資料（背景工作） =====
+const exportList = ref<DatabaseExportList | null>(null)
+const exportsVisible = ref(false)
+const downloadingName = ref('')
+const job = ref<DatabaseJob | null>(null)
+const dismissedJobId = ref('')
+const canceling = ref(false)
+const purgeVisible = ref(false)
+const purgeTarget = ref('')
+/** 顯示「已花多久」用，每次輪詢更新 */
+const now = ref(Date.now())
+const JOB_POLL_MS = 1500
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+
+const jobRunning = computed(() => job.value?.State === 'Running')
+const jobAlertType = computed(() => ({
+    Running: 'info', Succeeded: 'success', Failed: 'error', Canceled: 'warning'
+} as const)[job.value?.State ?? 'Running'])
+
+const jobTitle = computed(() => {
+    const j = job.value
+    if (!j) return ''
+    const db = `資料庫「${j.Database}」`
+    if (j.Kind === 'Export') {
+        return { Running: `正在匯出${db}`, Succeeded: `${db}匯出完成`, Failed: `${db}匯出失敗`, Canceled: `已取消匯出${db}` }[j.State]
+    }
+    const what = `${(j.Cutoff ?? '').slice(0, 10)} 之前的資料`
+    return { Running: `正在清除${db} ${what}`, Succeeded: `${db} ${what}清除完成`, Failed: `${db} ${what}清除未全部完成`, Canceled: `已取消清除${db} ${what}` }[j.State]
+})
+
+const jobDetail = computed(() => {
+    const j = job.value
+    if (!j) return ''
+    const started = Date.parse(j.StartedAt)
+    const elapsed = formatDuration((j.FinishedAt ? Date.parse(j.FinishedAt) : now.value) - started)
+    if (j.State !== 'Running') {
+        return `${j.Message ?? ''} · ${formatTime(j.FinishedAt ?? j.StartedAt)} · 花了 ${elapsed}`
+    }
+    if (j.Kind === 'Export') {
+        return [`已寫出 ${formatBytes(j.FileBytes)}`, j.CurrentTable ? `目前：${j.CurrentTable}` : '', `已花 ${elapsed}`]
+            .filter(Boolean).join(' · ')
+    }
+    const deleted = `已刪除 ${j.DeletedRows.toLocaleString()}${j.ExpectedRows ? ` / 約 ${j.ExpectedRows.toLocaleString()}` : ''} 筆`
+    const table = `第 ${Math.min(j.DoneTables + 1, j.TableCount)} / ${j.TableCount} 張${j.CurrentTable ? `（${j.CurrentTable}）` : ''}`
+    return [table, deleted, `已花 ${elapsed}`].join(' · ')
+})
+
+const jobPercent = computed(() => {
+    const j = job.value
+    if (!j) return 0
+    const ratio = j.ExpectedRows > 0 ? j.DeletedRows / j.ExpectedRows : j.DoneTables / Math.max(1, j.TableCount)
+    return Math.min(99, Math.floor(ratio * 100))
+})
+
+const jobErrors = computed(() => (job.value?.Results ?? []).filter(r => r.Error))
+
+function formatDuration(ms: number): string {
+    const seconds = Math.max(0, Math.round(ms / 1000))
+    if (seconds < 60) return `${seconds} 秒`
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`
+    return `${Math.floor(minutes / 60)} 小時 ${minutes % 60} 分`
+}
+
+function stopPolling() {
+    if (pollTimer) clearTimeout(pollTimer)
+    pollTimer = null
+}
+
+/** 只有工作進行中、而且停在這個頁籤時才輪詢進度 */
+function schedulePoll() {
+    stopPolling()
+    if (props.active && jobRunning.value) pollTimer = setTimeout(pollJob, JOB_POLL_MS)
+}
+
+async function pollJob() {
+    pollTimer = null
+    try {
+        setJob(await getDatabaseJob())
+    } catch {
+        // 暫時連不上後端時下次再試
+        schedulePoll()
+    }
+}
+
+function setJob(next: DatabaseJob | null) {
+    const prev = job.value
+    job.value = next
+    now.value = Date.now()
+    if (prev && next && prev.Id === next.Id && prev.State === 'Running' && next.State !== 'Running') onJobFinished(next)
+    schedulePoll()
+}
+
+function onJobFinished(j: DatabaseJob) {
+    const text = `${jobTitle.value}：${j.Message || '工作已結束'}`
+    if (j.State === 'Succeeded') ElMessage.success(text)
+    else if (j.State === 'Failed') ElMessage.error(text)
+    else ElMessage.warning(text)
+    loadExports()
+    // 刪除後資料表筆數與大小有變，重新抓一次
+    if (j.Kind === 'Purge') load()
+}
+
+async function loadExports() {
+    try {
+        const data = await getDatabaseExports()
+        exportList.value = data
+        setJob(data.Job)
+    } catch (err) {
+        ElMessage.error(`取得匯出檔失敗：${pickError(err)}`)
+    }
+}
+
+function refresh() {
+    load()
+    loadExports()
+}
+
+/** 與後端產生檔名的規則相同：資料庫名稱（不能當檔名的字元換成 _）_yyyyMMdd_HHmmss.dump */
+function lastExportOf(database: string): DatabaseExportFile | null {
+    if (!database) return null
+    const safe = database.replace(/[\s\\/:*?"<>|]/g, '_').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const pattern = new RegExp(`^${safe}_\\d{8}_\\d{6}\\.dump$`, 'i')
+    return exportList.value?.Files.find(f => pattern.test(f.Name)) ?? null
+}
+
+async function confirmExport(row: TreeRow) {
+    const list = exportList.value
+    const message = h('div', [
+        h('p', `將在背景把資料庫「${row.name}」（${formatBytes(row.sizeBytes)}）匯出到伺服器的 ${list?.Directory ?? '匯出資料夾'}。`),
+        h('p', { style: 'margin-top: 6px' }, '匯出期間會讀取整個資料庫，建議在離峰時段進行。不會擋派車寫入，但派車升級等結構變更要等匯出完成。'),
+        h('p', { style: 'margin-top: 6px' }, `匯出檔已壓縮，通常是資料庫大小的 1/5～1/3；目前剩餘空間 ${formatBytes(list?.FreeBytes ?? null)}。`)
+    ])
+    try {
+        await ElMessageBox.confirm(message, '匯出資料庫', {
+            type: 'info',
+            confirmButtonText: '開始匯出',
+            cancelButtonText: '取消'
+        })
+    } catch {
+        return
+    }
+    try {
+        dismissedJobId.value = ''
+        setJob(await startDatabaseExport(row.name))
+        ElMessage.success('已開始匯出，完成後可在「匯出檔」下載')
+    } catch (err) {
+        ElMessage.error(pickError(err))
+    }
+}
+
+function openPurge(row: TreeRow) {
+    purgeTarget.value = row.name
+    purgeVisible.value = true
+}
+
+function onPurgeStarted(started: DatabaseJob) {
+    dismissedJobId.value = ''
+    setJob(started)
+    ElMessage.success('已開始清除舊資料')
+}
+
+async function confirmCancel() {
+    const j = job.value
+    if (!j) return
+    const text = j.Kind === 'Export'
+        ? '取消後會中斷匯出，並刪除未完成的檔案。'
+        : '目前這一批刪完就停止；已經刪除的資料無法復原。'
+    try {
+        await ElMessageBox.confirm(text, '取消工作', { type: 'warning', confirmButtonText: '確定取消', cancelButtonText: '繼續執行' })
+    } catch {
+        return
+    }
+    canceling.value = true
+    try {
+        setJob(await cancelDatabaseJob())
+    } catch (err) {
+        ElMessage.error(pickError(err))
+    } finally {
+        canceling.value = false
+    }
+}
+
+async function downloadExport(file: DatabaseExportFile) {
+    downloadingName.value = file.Name
+    try {
+        const link = document.createElement('a')
+        link.href = await getExportDownloadUrl(file.Name)
+        link.download = file.Name
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+    } catch (err) {
+        ElMessage.error(`下載失敗：${pickError(err)}`)
+    } finally {
+        downloadingName.value = ''
+    }
+}
+
+async function confirmDeleteExport(file: DatabaseExportFile) {
+    try {
+        await ElMessageBox.confirm(`將從伺服器永久刪除匯出檔「${file.Name}」（${formatBytes(file.SizeBytes)}），無法復原。`, '刪除匯出檔', {
+            type: 'warning',
+            confirmButtonText: '確認刪除',
+            cancelButtonText: '取消',
+            confirmButtonClass: 'el-button--danger db-danger-confirm'
+        })
+    } catch {
+        return
+    }
+    try {
+        await deleteDatabaseExport(file.Name)
+        ElMessage.success('已刪除匯出檔')
+    } catch (err) {
+        ElMessage.error(pickError(err))
+    }
+    await loadExports()
+}
+
 watch(() => props.active, active => {
-    if (active) load()
+    if (active) {
+        refresh()
+    } else {
+        stopPolling()
+    }
 }, { immediate: true })
+
+onBeforeUnmount(stopPolling)
 </script>
 
 <style scoped>
@@ -553,6 +841,51 @@ watch(() => props.active, active => {
 
 .muted {
     opacity: 0.5;
+}
+
+.action-group {
+    display: inline-flex;
+    align-items: center;
+    margin-right: 12px;
+}
+
+/* 資料庫那一列有三個按鈕，維持同一行 */
+.table-wrap :deep(td.col-action .cell) {
+    white-space: nowrap;
+}
+
+.job-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.job-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.job-progress {
+    max-width: 520px;
+}
+
+.job-error {
+    font-size: 12px;
+    color: var(--el-color-danger);
+}
+
+.export-info {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+    word-break: break-all;
+}
+
+.restore-hint {
+    margin: 10px 0 0;
+    line-height: 1.7;
 }
 
 /* 閒置（沒有存取、很久沒讀寫）整列變灰，操作欄維持原樣方便移除 */

@@ -351,6 +351,7 @@ const searchFirstPage = () => {
   queryActiveTab()
 }
 
+// 查詢/匯出：與派車系統每日匯出的異常紀錄相同，包含尚未確認的警報（歷史列表仍只列已確認的）
 const handleQuery = () => {
   emit('realtime-action', {
     type: 'query',
@@ -358,6 +359,7 @@ const handleQuery = () => {
     dateRange: queryParams.dateRange,
     params: {
       ...queryParams.alarms,
+      allAlarms: true,
       page: currentPage.value,
       pageSize: pageSize.value
     },
@@ -369,7 +371,7 @@ const handleExport = () => {
     type: 'export',
     target: 'alarms',
     dateRange: queryParams.dateRange,
-    params: queryParams.alarms,
+    params: { ...queryParams.alarms, allAlarms: true },
   })
 }
 

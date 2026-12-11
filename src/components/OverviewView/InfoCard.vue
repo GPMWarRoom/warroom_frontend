@@ -14,7 +14,7 @@
           class="device-card"
           :class="{
             'has-alarm': devices.SystemAlarms?.length,
-            'not-alive': !devices.Alive.isVMSAlive,
+            'not-alive': devices.Connection && !devices.Connection.IsRunning,
           }"
           @dblclick="gotoAGVC(devices.Channel)"
         >
@@ -30,9 +30,14 @@
               <template v-if="devices.SystemAlarms && devices.SystemAlarms.length">
                 <el-tag type="danger" effect="plain" size="small">警報</el-tag>
               </template>
-              <template v-if="!devices.Alive.isVMSAlive">
-                <el-tag type="warning" effect="plain" size="small">派車系統異常</el-tag>
-              </template>
+              <!-- 依該區域有沒有資料更新判斷，滑鼠移上去可看最後資料更新時間 -->
+              <el-tag
+                v-if="devices.Connection"
+                :type="devices.Connection.IsRunning ? 'success' : 'warning'"
+                :title="devices.Connection.LastUpdate ? `最後資料更新 ${devices.Connection.LastUpdate}` : '尚未收到資料更新'"
+                effect="plain"
+                size="small"
+              >{{ devices.Connection.Status }}</el-tag>
             </div>
           </div>
 

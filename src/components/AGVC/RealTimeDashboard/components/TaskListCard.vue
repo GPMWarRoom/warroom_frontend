@@ -72,8 +72,10 @@
             <div class="table-container">
                 <el-table :data="filteredTasks" stripe height="100%">
                     <el-table-column show-overflow-tooltip prop="DesignatedAGVName" label="AGV" width="auto" align="center"/>
+                    <!-- 當前任務還沒結束，顯示接收時間與開始時間；查詢/匯出以接收時間篩選（與派車系統相同）；歷史記錄顯示開始與結束時間 -->
+                    <el-table-column v-if="currentTab !== 'completed'" show-overflow-tooltip prop="RecieveTime" label="接收時間" :formatter="taskTimeColumnFormatter" width="auto" align="center" />
                     <el-table-column show-overflow-tooltip prop="StartTime" label="開始時間" :formatter="taskTimeColumnFormatter" width="auto" align="center" />
-                    <el-table-column show-overflow-tooltip prop="FinishTime" label="結束時間" :formatter="taskTimeColumnFormatter" width="auto" align="center" />
+                    <el-table-column v-if="currentTab !== 'current'" show-overflow-tooltip prop="FinishTime" label="結束時間" :formatter="taskTimeColumnFormatter" width="auto" align="center" />
                     <el-table-column show-overflow-tooltip prop="TaskName" label="任務ID" width="120" align="center" />
                     <el-table-column show-overflow-tooltip prop="Action" label="類型" width="auto" align="center">
                         <template #default="{ row }">
@@ -84,7 +86,7 @@
                     <el-table-column show-overflow-tooltip prop="ToName" label="終點" width="auto" align="center" />
                     <el-table-column show-overflow-tooltip prop="State" label="狀態" width="120" align="center">
                         <template #default="{ row }">
-                            <el-tag :type="getTaskStatusType(row.State)">{{ stateMap[row.State] }}</el-tag>
+                            <el-tag :type="getTaskStatusType(row.State)" :class="{ 'task-stage-dropoff': runningStage(row) === 'dropoff' }">{{ taskStateLabel(row) }}</el-tag>
                         </template>
                     </el-table-column>
                 </el-table>
@@ -161,8 +163,9 @@
                 <div class="table-container">
                     <el-table :data="filteredTasks" stripe height="100%">
                         <el-table-column show-overflow-tooltip prop="DesignatedAGVName" label="AGV" align="center"/>
+                        <el-table-column v-if="currentTab !== 'completed'" show-overflow-tooltip prop="RecieveTime" label="接收時間" :formatter="taskTimeColumnFormatter" align="center" />
                         <el-table-column show-overflow-tooltip prop="StartTime" label="開始時間" :formatter="taskTimeColumnFormatter" align="center" />
-                        <el-table-column show-overflow-tooltip prop="FinishTime" label="結束時間" :formatter="taskTimeColumnFormatter" align="center" />
+                        <el-table-column v-if="currentTab !== 'current'" show-overflow-tooltip prop="FinishTime" label="結束時間" :formatter="taskTimeColumnFormatter" align="center" />
                         <el-table-column show-overflow-tooltip prop="TaskName" label="任務ID" min-width="140" align="center" />
                         <el-table-column show-overflow-tooltip prop="Action" label="類型" align="center">
                             <template #default="{ row }">{{ actionMap[row.Action] }}</template>
@@ -171,7 +174,7 @@
                         <el-table-column show-overflow-tooltip prop="ToName" label="終點" align="center" />
                         <el-table-column show-overflow-tooltip prop="State" label="狀態" width="120" align="center">
                             <template #default="{ row }">
-                                <el-tag :type="getTaskStatusType(row.State)">{{ stateMap[row.State] }}</el-tag>
+                                <el-tag :type="getTaskStatusType(row.State)" :class="{ 'task-stage-dropoff': runningStage(row) === 'dropoff' }">{{ taskStateLabel(row) }}</el-tag>
                             </template>
                         </el-table-column>
                     </el-table>
@@ -245,7 +248,7 @@
 import { computed, ref, reactive, watch } from 'vue'
 import { useSessionRef, isOneOf } from '@/composables/useSessionState'
 import { realTimeStore } from '@/stores/realTime'
-import { taskTimeColumnFormatter } from '@/utils/taskTime'
+import { taskTimeColumnFormatter, formatTaskTime, UNKNOWN_TIME_TEXT } from '@/utils/taskTime'
 import dayjs from 'dayjs'
 import { FullScreen } from '@element-plus/icons-vue'
 
@@ -316,6 +319,30 @@ const actionMap: Record<number, string> = {
 // 任務狀態（列表的狀態欄與查詢條件的下拉選單共用）
 const stateMap: Record<number, string> = {
     1: '執行中', 4: '已完成', 5: '待執行', 6: '失敗', 7: '已取消',
+}
+
+// 執行中任務的階段：依有無取料時間（UnloadTime）區分「前往取貨」與「前往放貨」
+// - 起點就是 AGV（放貨任務，或起點為車名）貨已在車上，直接是前往放貨（與 AGVS 的 IsFromAGV 判斷相同）
+// - 搬運：還沒取料是前往取貨，已取料是前往放貨；取貨任務還沒取料是前往取貨
+// - 不看放料時間（LoadTime）：已放貨但任務還沒結束（狀態仍為執行中）時，仍顯示前往放貨
+// - 充電、移動等沒有取放貨的任務維持「執行中」
+const ACTION_UNLOAD = 1
+const ACTION_CARRY = 9
+type RunningStage = 'pickup' | 'dropoff' | null
+const isFromAgv = (task: any) =>
+    String(task.From_Station ?? '').toUpperCase().includes('AGV') || [2, 7].includes(task.Action)
+const hasPickedUp = (task: any) => formatTaskTime(task.UnloadTime) !== UNKNOWN_TIME_TEXT
+const runningStage = (task: any): RunningStage => {
+    if (task.State !== TASK_STATE_PROCESSING) return null
+    if (isFromAgv(task)) return 'dropoff'
+    if (task.Action === ACTION_CARRY) return hasPickedUp(task) ? 'dropoff' : 'pickup'
+    if (task.Action === ACTION_UNLOAD && !hasPickedUp(task)) return 'pickup'
+    return null
+}
+const RUNNING_STAGE_TEXT: Record<'pickup' | 'dropoff', string> = { pickup: '前往取貨', dropoff: '前往放貨' }
+const taskStateLabel = (task: any) => {
+    const stage = runningStage(task)
+    return stage ? RUNNING_STAGE_TEXT[stage] : (stateMap[task.State] ?? String(task.State ?? ''))
 }
 
 const showFilterDialog = ref(false)
@@ -548,5 +575,20 @@ watch(finishedTasksKey, () => {
 .expand-dialog-header {
     width: 100%;
     padding-right: 24px;
+}
+</style>
+
+<style>
+/* 前往放貨：與前往取貨（藍）、待執行（橘）、完成（綠）、失敗（紅）區分的紫色；黑暗主題用較亮的紫色
+   （放在非 scoped 區塊，才能依 html.dark 切換；class 名稱只用在任務列表） */
+.el-tag.task-stage-dropoff {
+    --el-tag-bg-color: color-mix(in srgb, #8b5cf6 14%, transparent);
+    --el-tag-border-color: color-mix(in srgb, #8b5cf6 45%, transparent);
+    --el-tag-hover-color: color-mix(in srgb, #8b5cf6 24%, transparent);
+    --el-tag-text-color: #6d28d9;
+}
+
+html.dark .el-tag.task-stage-dropoff {
+    --el-tag-text-color: #b39dfc;
 }
 </style>
