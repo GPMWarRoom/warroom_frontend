@@ -5,11 +5,12 @@
             <div class="settings-content">
                 <!-- 用 v-show：LOG 撈取可能還在等 API 回應，切換頁籤時不能卸載 -->
                 <LogDownloadPanel v-show="activeTab === 'log'" v-model:schema="logField" />
-                <!-- 資料庫管理、場域規劃、更新與還原只有系統管理者看得到；登出時直接卸載 -->
+                <!-- 資料庫管理、場域規劃、更新與還原、電腦資源統計只有系統管理者看得到；登出時直接卸載 -->
                 <template v-if="user.isAdmin">
                     <DatabaseManager v-show="activeTab === 'database'" :active="pageActive && activeTab === 'database'" />
                     <FieldPlanning v-show="activeTab === 'planning'" :active="pageActive && activeTab === 'planning'" />
                     <SystemUpdate v-show="activeTab === 'update'" :active="pageActive && activeTab === 'update'" />
+                    <PcResource v-show="activeTab === 'pcResource'" :active="pageActive && activeTab === 'pcResource'" />
                 </template>
             </div>
         </div>
@@ -17,7 +18,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, onMounted, onActivated, onDeactivated, watch } from 'vue'
-import { Download, Coin, Compass, Upload } from '@element-plus/icons-vue'
+import { Download, Coin, Compass, Upload, Monitor } from '@element-plus/icons-vue'
 import { ElNotification } from 'element-plus'
 import ContentContainer from '../components/ContentContainer.vue'
 import PageTabBar from '../components/common/PageTabBar.vue'
@@ -25,6 +26,7 @@ import LogDownloadPanel from '../components/AGVC/LogDownload/index.vue'
 import DatabaseManager from '../components/DatabaseManager/index.vue'
 import FieldPlanning from '../components/FieldPlanning/index.vue'
 import SystemUpdate from '../components/SystemUpdate/index.vue'
+import PcResource from '../components/PcResource/index.vue'
 import { realTimeStore } from '../stores/realTime'
 import { userStore } from '../stores/user'
 import { useChannelList } from '@/composables/useChannelList'
@@ -53,6 +55,7 @@ const TABS = [
     { name: 'database', label: '資料庫管理', icon: Coin, adminOnly: true },
     { name: 'planning', label: '場域規劃', icon: Compass, adminOnly: true },
     { name: 'update', label: '更新與還原', icon: Upload, adminOnly: true },
+    { name: 'pcResource', label: '電腦資源統計', icon: Monitor, adminOnly: true },
 ] as const
 // 自動重新整理後回到原本的頁籤
 const activeTab = useSessionRef<string>('settings-tab', 'log', isOneOf(TABS.map(t => t.name)))
